@@ -32,11 +32,12 @@ for pcap in "${SAMPLES_DIR}/normal_web.pcap" \
             "${SAMPLES_DIR}/c2_beacon.pcap" \
             "${SAMPLES_DIR}/combined_demo.pcap"; do
     name="$(basename "${pcap}")"
-    tshark_count="$(tshark -r "${pcap}" | wc -l | tr -d ' ')"
-    tshark_tcp_streams="$({ tshark -r "${pcap}" -T fields -e tcp.stream | grep -E '^[0-9]+$' | sort -u | wc -l | tr -d ' '; } || true)"
-    tshark_sni_count="$({ tshark -r "${pcap}" -Y "tls.handshake.type == 1" -T fields -e tls.handshake.extensions_server_name | grep -c . ; } || true)"
-    tshark_arp_count="$(tshark -r "${pcap}" -Y "arp" | wc -l | tr -d ' ')"
-    tshark_dns_q="$(tshark -r "${pcap}" -Y "dns.flags.response == 0" | wc -l | tr -d ' ')"
+    # Stream PCAPs via stdin (-r -) so tshark works even under strict Ubuntu AppArmor profiles.
+    tshark_count="$(tshark -r - < "${pcap}" | wc -l | tr -d ' ')"
+    tshark_tcp_streams="$({ tshark -r - -T fields -e tcp.stream < "${pcap}" | grep -E '^[0-9]+$' | sort -u | wc -l | tr -d ' '; } || true)"
+    tshark_sni_count="$({ tshark -r - -Y "tls.handshake.type == 1" -T fields -e tls.handshake.extensions_server_name < "${pcap}" | grep -c . ; } || true)"
+    tshark_arp_count="$(tshark -r - -Y "arp" < "${pcap}" | wc -l | tr -d ' ')"
+    tshark_dns_q="$(tshark -r - -Y "dns.flags.response == 0" < "${pcap}" | wc -l | tr -d ' ')"
 
     engine_out="$("${ENGINE}" --pcap "${pcap}" --ja3-db "${REPO_ROOT}/data/ja3_signatures.json" --slice-dir "${TMP_SLICES}")"
     eng_parsed="$(echo "${engine_out}" | awk '/parsed_ok:/{print $2}')"
@@ -79,7 +80,7 @@ SLICE_COUNT=0
 for slice in "${TMP_SLICES}"/*.pcap; do
     [[ -e "${slice}" ]] || continue
     SLICE_COUNT=$((SLICE_COUNT + 1))
-    scount="$(tshark -r "${slice}" | wc -l | tr -d ' ')"
+    scount="$(tshark -r - < "${slice}" | wc -l | tr -d ' ')"
     echo "  $(basename "${slice}"): ${scount} packets"
     if [[ "${scount}" -lt 1 ]]; then
         echo "  [FAIL] Empty or unreadable slice: ${slice}" >&2
