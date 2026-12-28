@@ -91,7 +91,8 @@ struct FlowEntry {
 
     uint64_t first_seen_us = 0;
     uint64_t last_seen_us = 0;
-    std::deque<uint64_t> timestamps_us;  // Rolling timestamps for IAT / beacon analysis
+    std::deque<uint64_t> timestamps_us;         // Rolling packet timestamps
+    std::deque<uint64_t> beacon_timestamps_us;  // Outbound payload timestamps (for IAT / C2 analysis)
 
     // L7 / TLS fingerprint metadata
     bool has_tls_client_hello = false;

@@ -1,9 +1,11 @@
 #include "capture/pcap_capture.hpp"
 #include "core/packet.hpp"
 #include "core/spsc_ring_buffer.hpp"
+#include "detector/anomaly_detectors.hpp"
 #include "fingerprint/ja_fingerprint.hpp"
 #include "fingerprint/signature_db.hpp"
 #include "flow/flow_table.hpp"
+#include "forensics/pcap_slicer.hpp"
 #include "parser/dns_parser.hpp"
 #include "parser/packet_parser.hpp"
 #include "parser/tls_parser.hpp"
@@ -16,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <vector>
 
 namespace {
 
@@ -42,9 +45,9 @@ struct EngineCounters {
 
 void print_usage(const char* argv0) {
     std::cerr << "Usage:\n"
-              << "  " << argv0 << " --pcap <file.pcap> [--filter <bpf>] [--ja3-db <path>]\n"
-              << "  " << argv0 << " --demo <file.pcap> [--speed <mult>] [--filter <bpf>] [--ja3-db <path>]\n"
-              << "  " << argv0 << " --iface <eth0> [--filter <bpf>] [--ja3-db <path>]\n";
+              << "  " << argv0 << " --pcap <file.pcap> [--filter <bpf>] [--ja3-db <path>] [--slice-dir <dir>]\n"
+              << "  " << argv0 << " --demo <file.pcap> [--speed <mult>] [--filter <bpf>] [--ja3-db <path>] [--slice-dir <dir>]\n"
+              << "  " << argv0 << " --iface <eth0> [--filter <bpf>] [--ja3-db <path>] [--slice-dir <dir>]\n";
 }
 
 }  // namespace
@@ -52,6 +55,7 @@ void print_usage(const char* argv0) {
 int main(int argc, char* argv[]) {
     dpi::CaptureConfig config;
     std::string ja3_db_path = "data/ja3_signatures.json";
+    std::string slice_dir = "slices";
     bool mode_selected = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -75,6 +79,8 @@ int main(int argc, char* argv[]) {
             config.demo_speed_multiplier = std::stod(argv[++i]);
         } else if (arg == "--ja3-db" && i + 1 < argc) {
             ja3_db_path = argv[++i];
+        } else if (arg == "--slice-dir" && i + 1 < argc) {
+            slice_dir = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
             print_usage(argv[0]);
             return 0;
@@ -111,8 +117,19 @@ int main(int argc, char* argv[]) {
     ring.reset();
 
     dpi::FlowTable flow_table;
+    dpi::DnsTunnelDetector dns_detector;
+    dpi::ArpSpoofDetector arp_detector;
+    dpi::C2BeaconDetector c2_detector;
+
+    dpi::PcapSlicerConfig slicer_cfg;
+    slicer_cfg.slice_dir = slice_dir;
+    dpi::PcapSlicer slicer(slicer_cfg);
+    slicer.start_cleanup_thread();
+
     std::unordered_set<std::string> unique_ja3;
     std::unordered_set<std::string> unique_ja4;
+    std::vector<dpi::Alert> alerts;
+    uint64_t next_alert_id = 1;
     std::atomic<bool> producer_done{false};
     EngineCounters counters{};
     const auto start_time = std::chrono::steady_clock::now();
@@ -130,6 +147,12 @@ int main(int argc, char* argv[]) {
             }
             if (pkt.l2_type == dpi::L2Type::Arp) {
                 ++counters.arp_count;
+                slicer.record_arp_packet(raw);
+                if (auto alert = arp_detector.inspect(pkt.arp, pkt.timestamp_us)) {
+                    alert->id = next_alert_id++;
+                    alert->slice_id = slicer.export_arp_slice(raw.datalink_type);
+                    alerts.push_back(std::move(*alert));
+                }
                 return;
             }
             if (pkt.l3_type == dpi::L3Type::IPv4) {
@@ -139,6 +162,9 @@ int main(int argc, char* argv[]) {
             }
 
             dpi::FlowEntry* flow = flow_table.update(pkt);
+            if (flow != nullptr) {
+                slicer.record_flow_packet(flow->key, raw);
+            }
 
             if (pkt.l4_type == dpi::L4Type::Tcp) {
                 ++counters.tcp_count;
@@ -160,6 +186,15 @@ int main(int argc, char* argv[]) {
                         ++counters.tls_client_hellos;
                     }
                 }
+                if (flow != nullptr) {
+                    if (auto alert = c2_detector.inspect(*flow, pkt.timestamp_us)) {
+                        alert->id = next_alert_id++;
+                        alert->slice_id = slicer.export_flow_slice(flow->key, raw.datalink_type);
+                        flow->slice_id = alert->slice_id;
+                        ++flow->alert_count;
+                        alerts.push_back(std::move(*alert));
+                    }
+                }
             } else if (pkt.l4_type == dpi::L4Type::Udp) {
                 ++counters.udp_count;
                 if ((pkt.udp.dst_port == 53 || pkt.udp.src_port == 53) &&
@@ -170,6 +205,18 @@ int main(int argc, char* argv[]) {
                         ++counters.dns_queries;
                         if (dns.is_txt_query()) {
                             ++counters.dns_txt_queries;
+                        }
+                        const std::string sip = pkt.src_ip() ? pkt.src_ip()->to_string() : "";
+                        const std::string dip = pkt.dst_ip() ? pkt.dst_ip()->to_string() : "";
+                        if (auto alert = dns_detector.inspect(
+                                dns, sip, dip, pkt.udp.src_port, pkt.udp.dst_port, pkt.timestamp_us)) {
+                            alert->id = next_alert_id++;
+                            if (flow != nullptr) {
+                                alert->slice_id = slicer.export_flow_slice(flow->key, raw.datalink_type);
+                                flow->slice_id = alert->slice_id;
+                                ++flow->alert_count;
+                            }
+                            alerts.push_back(std::move(*alert));
                         }
                     }
                 }
@@ -197,10 +244,12 @@ int main(int argc, char* argv[]) {
 
     producer_done.store(true, std::memory_order_release);
     consumer.join();
+    slicer.stop_cleanup_thread();
 
     const auto end_time = std::chrono::steady_clock::now();
     const double elapsed_s = std::chrono::duration<double>(end_time - start_time).count();
     const dpi::RingStats ring_stats = ring.snapshot(elapsed_s);
+    const dpi::SliceStats slice_stats = slicer.stats();
 
     if (!run_error.empty()) {
         std::cerr << "Capture error: " << run_error << "\n";
@@ -229,6 +278,15 @@ int main(int argc, char* argv[]) {
               << "  dns_txt_queries:   " << counters.dns_txt_queries << "\n"
               << "  tls_client_hellos: " << counters.tls_client_hellos << "\n"
               << "  unique_ja3:        " << unique_ja3.size() << "\n"
-              << "  unique_ja4:        " << unique_ja4.size() << "\n";
+              << "  unique_ja4:        " << unique_ja4.size() << "\n"
+              << "  alerts_total:      " << alerts.size() << "\n"
+              << "  slices_exported:   " << slice_stats.slices_exported << "\n";
+
+    for (const auto& a : alerts) {
+        std::cout << "  ALERT [" << dpi::alert_severity_name(a.severity) << "] "
+                  << dpi::alert_type_name(a.type) << " | score=" << a.score
+                  << " | " << a.title << " | " << a.reason
+                  << " | slice=" << a.slice_id << "\n";
+    }
     return 0;
 }

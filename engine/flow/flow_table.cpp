@@ -238,6 +238,13 @@ FlowEntry* FlowTable::update(const ParsedPacket& pkt) {
     }
     append_timestamp(flow, pkt.timestamp_us);
 
+    if (is_fwd && pkt.payload_len > 0 && config_.max_timestamps_per_flow > 0) {
+        if (flow.beacon_timestamps_us.size() >= config_.max_timestamps_per_flow) {
+            flow.beacon_timestamps_us.pop_front();
+        }
+        flow.beacon_timestamps_us.push_back(pkt.timestamp_us);
+    }
+
     if (pkt.l4_type == L4Type::Tcp) {
         update_tcp_state(flow, pkt.tcp, pkt.payload_len, is_fwd);
     }

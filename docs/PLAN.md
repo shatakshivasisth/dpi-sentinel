@@ -45,14 +45,14 @@ Tracks sequential progress from Phase 1 through Phase 5.
 ---
 
 ## Phase 3 — Anomaly Detectors, Forensic PCAP Slicer & Test Fixtures (`v0.3.0`)
-- [ ] DNS Tunneling detector (Shannon entropy, label/QNAME length, TXT/NULL ratio, unique subdomains/window)
-- [ ] ARP Spoofing detector (IP→MAC conflict detection, gratuitous ARP storm detection)
-- [ ] Periodic C2 Beaconing detector (rolling IAT analysis, low CV `std_dev / mean`, jitter tolerance, min samples)
-- [ ] Forensic PCAP slicer (`pcap_dump_open`/`pcap_dump`, bounded rolling packet ring per flow, background TTL cleanup thread, max disk quota)
-- [ ] `scripts/generate_test_pcaps.py` (Scapy) generating deterministic fixtures in `data/samples/`: `normal_web.pcap`, `dns_tunnel.pcap`, `arp_spoof.pcap`, `c2_beacon.pcap`, `combined_demo.pcap`
-- [ ] `scripts/validate_with_wireshark.sh` validating counts/fields and exported slices with `tshark`
-- [ ] Unit tests for DNS entropy, ARP conflicts, C2 IAT CV, and slice export
-- [ ] Commit `feat(detector): add DNS tunnel, ARP spoof, C2 beacon rules and pcap slicer` & tag `v0.3.0`
+- [x] DNS Tunneling detector (Shannon entropy, label/QNAME length, TXT/NULL ratio, unique subdomains/window)
+- [x] ARP Spoofing detector (IP→MAC conflict detection, gratuitous ARP storm detection)
+- [x] Periodic C2 Beaconing detector (rolling outbound-payload IAT analysis, low CV `std_dev / mean`, jitter tolerance, min samples)
+- [x] Forensic PCAP slicer (`pcap_dump_open`/`pcap_dump`, bounded rolling packet ring per flow, background TTL cleanup thread, max disk quota)
+- [x] `scripts/generate_test_pcaps.py` (Scapy) generating deterministic fixtures in `data/samples/`: `normal_web.pcap`, `dns_tunnel.pcap`, `arp_spoof.pcap`, `c2_beacon.pcap`, `combined_demo.pcap`
+- [x] `scripts/validate_with_wireshark.sh` validating counts/fields and exported slices with `tshark` (all 5 fixtures + 8 slices PASSED)
+- [x] Unit tests for DNS entropy, ARP conflicts, C2 IAT CV, and slice export (`ctest` 7/7 passing)
+- [x] Commit `feat(detector): add DNS tunnel, ARP spoof, C2 beacon rules and pcap slicer` & tag `v0.3.0`
 
 ---
 
@@ -82,4 +82,5 @@ Tracks sequential progress from Phase 1 through Phase 5.
 - Bootstrap environment checked on Windows + WSL2 Kali Linux (`g++ 14.3.0`, `cmake 4.3.4`, `make`, `git`, `python3`).
 - Installed dev/validation tools in WSL2 Kali Linux: `libpcap 1.11.0`, `openssl 3.6.5`, `tshark 4.6.10`, `scapy 2.8.0`.
 - Phase 1 (`v0.1.0`): Built cleanly with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion` (0 warnings); `ctest` 2/2 passing; end-to-end `--pcap` smoke test verified.
-- Phase 2 (`v0.2.0`): Built cleanly with OpenSSL `3.6.5` `EVP` API (0 warnings); `ctest` 5/5 passing; fixed `FlowTable::update` `max_flows` off-by-one eviction bug caught by unit tests; end-to-end DNS/TLS/JA3/JA4 PCAP smoke test verified.
+- Phase 2 (`v0.2.0`): Built cleanly with OpenSSL `3.6.5` `EVP` API (0 warnings); `ctest` 5/5 passing; fixed `FlowTable::update` `max_flows` off-by-one eviction bug caught by unit tests; end-to-end DNS/TLS/JA3/JA4 PCAP smoke test verified; pushed to GitHub.
+- Phase 3 (`v0.3.0`): Built cleanly (0 warnings); `ctest` 7/7 passing; separated outbound-payload `beacon_timestamps_us` so TCP handshake RTTs never skew C2 IAT CV; `scripts/validate_with_wireshark.sh` PASSED 100% across all 5 deterministic fixtures and 8 exported forensic `.pcap` slices.

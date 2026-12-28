@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(dpi_sentinel
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "Encrypted Traffic Anomaly & Deep Packet Inspection (DPI) Analyzer"
     LANGUAGES CXX
 )
@@ -57,6 +57,18 @@ target_link_libraries(dpi_l7_flow PUBLIC
     dpi_warnings
 )
 
+# Deterministic anomaly detectors
+add_library(dpi_detector STATIC
+    engine/detector/anomaly_detectors.cpp
+)
+target_include_directories(dpi_detector PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine
+)
+target_link_libraries(dpi_detector PUBLIC
+    dpi_l7_flow
+    dpi_warnings
+)
+
 if(DPI_BUILD_CAPTURE)
     find_path(PCAP_INCLUDE_DIR
         NAMES pcap/pcap.h pcap.h
@@ -87,11 +99,27 @@ if(DPI_BUILD_CAPTURE)
         dpi_warnings
     )
 
+    add_library(dpi_forensics STATIC
+        engine/forensics/pcap_slicer.cpp
+    )
+    target_include_directories(dpi_forensics PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/engine
+        ${PCAP_INCLUDE_DIR}
+    )
+    target_link_libraries(dpi_forensics PUBLIC
+        dpi_l7_flow
+        ${PCAP_LIBRARY}
+        Threads::Threads
+        dpi_warnings
+    )
+
     add_executable(dpi-sentinel-engine
         engine/main.cpp
     )
     target_link_libraries(dpi-sentinel-engine PRIVATE
         dpi_capture
+        dpi_forensics
+        dpi_detector
         dpi_l7_flow
         dpi_core_parser
         Threads::Threads
@@ -147,4 +175,25 @@ if(DPI_BUILD_TESTS)
         dpi_warnings
     )
     add_test(NAME test_tls_ja3_ja4 COMMAND test_tls_ja3_ja4)
+
+    add_executable(test_detectors
+        tests/test_detectors.cpp
+    )
+    target_link_libraries(test_detectors PRIVATE
+        dpi_detector
+        dpi_warnings
+    )
+    add_test(NAME test_detectors COMMAND test_detectors)
+
+    if(DPI_BUILD_CAPTURE)
+        add_executable(test_pcap_slicer
+            tests/test_pcap_slicer.cpp
+        )
+        target_link_libraries(test_pcap_slicer PRIVATE
+            dpi_forensics
+            ${PCAP_LIBRARY}
+            dpi_warnings
+        )
+        add_test(NAME test_pcap_slicer COMMAND test_pcap_slicer)
+    endif()
 endif()
