@@ -1,0 +1,14 @@
+.git
+.github
+build
+uploads
+slices
+.venv
+.env
+*.log
+*.o
+*.a
+*.pcap
+*.pcapng
+!data/samples/*.pcap
+!data/samples/*.pcapng

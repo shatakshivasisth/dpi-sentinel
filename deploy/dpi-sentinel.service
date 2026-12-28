@@ -1,0 +1,32 @@
+[Unit]
+Description=dpi-sentinel — Encrypted Traffic Anomaly & DPI Analyzer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dpi
+Group=dpi
+WorkingDirectory=/opt/dpi-sentinel
+EnvironmentFile=/opt/dpi-sentinel/.env
+ExecStart=/opt/dpi-sentinel/build/dpi-sentinel-server
+
+# Least-privilege live packet capture capabilities (never run as root)
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=true
+
+# Filesystem & process hardening
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/dpi-sentinel/uploads /opt/dpi-sentinel/slices
+
+# Reliability & resource bounds
+Restart=always
+RestartSec=3
+MemoryMax=512M
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target

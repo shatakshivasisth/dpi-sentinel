@@ -68,13 +68,13 @@ Tracks sequential progress from Phase 1 through Phase 5.
 ---
 
 ## Phase 5 — Public HTTP Deployment, CI & Documentation (`v1.0.0`)
-- [ ] Multi-stage `Dockerfile` (non-root user `dpi`)
-- [ ] `docker-compose.yml` (`dpi-engine` + `nginx` on public HTTP port `80`, SSE `proxy_buffering off`, rate limiting, `25m` upload cap, security headers, `restart: unless-stopped`, resource caps)
-- [ ] `deploy/dpi-sentinel.service` systemd unit with `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN`, `NoNewPrivileges=true`, `MemoryMax=512M`
-- [ ] `deploy/DEPLOY.md` VPS port 80 deployment & UptimeRobot/Better Stack guide
-- [ ] `.github/workflows/ci.yml` CMake build + `ctest` + sample PCAP smoke check
-- [ ] Comprehensive `README.md` with Mermaid architecture diagram, validation steps, security notes, TODO screenshot slots, and resume bullets
-- [ ] Commit `chore(deploy): add Docker, Nginx HTTP port 80 config, systemd unit, and CI` & tag `v1.0.0`
+- [x] Multi-stage `Dockerfile` (non-root user `dpi`, UID `10001`) + `.dockerignore`
+- [x] `docker-compose.yml` (`dpi-engine` + `nginx` on public HTTP port `80`, SSE `proxy_buffering off`, rate limiting, `25m` upload cap, security headers, `restart: unless-stopped`, resource caps)
+- [x] `deploy/dpi-sentinel.service` systemd unit with `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN`, `NoNewPrivileges=true`, `MemoryMax=512M`
+- [x] `deploy/DEPLOY.md` VPS port 80 deployment & UptimeRobot/Better Stack guide
+- [x] `.github/workflows/ci.yml` CMake build + `ctest` + sample PCAP `tshark` smoke check
+- [x] Comprehensive `README.md` with Mermaid architecture diagram, validation steps, security notes, TODO screenshot slots, and resume bullets
+- [x] Commit `chore(deploy): add Docker, Nginx HTTP port 80 config, systemd unit, and CI` & tag `v1.0.0`
 
 ---
 
@@ -84,4 +84,5 @@ Tracks sequential progress from Phase 1 through Phase 5.
 - Phase 1 (`v0.1.0`): Built cleanly with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion` (0 warnings); `ctest` 2/2 passing; end-to-end `--pcap` smoke test verified.
 - Phase 2 (`v0.2.0`): Built cleanly with OpenSSL `3.6.5` `EVP` API (0 warnings); `ctest` 5/5 passing; fixed `FlowTable::update` `max_flows` off-by-one eviction bug caught by unit tests; end-to-end DNS/TLS/JA3/JA4 PCAP smoke test verified; pushed to GitHub.
 - Phase 3 (`v0.3.0`): Built cleanly (0 warnings); `ctest` 7/7 passing; separated outbound-payload `beacon_timestamps_us` so TCP handshake RTTs never skew C2 IAT CV; `scripts/validate_with_wireshark.sh` PASSED 100% across all 5 deterministic fixtures and 8 exported forensic `.pcap` slices; pushed to GitHub.
-- Phase 4 (`v0.4.0`): Integrated `cpp-httplib` `v0.18.3` via `FetchContent`; built cleanly (0 warnings); `ctest` 7/7 passing; live integration smoke tests passed on `/`, `/api/health` (17.97 MB RSS), `/api/stats`, `/api/flows`, `/api/alerts`, `/events` (SSE instant alert + telemetry), `/api/upload` (PCAP accepted, fake rejected 400), `/api/slices/:id` (`tshark`-verified download, traversal blocked 404), and `/api/mode` (401 without valid `X-Admin-Token`).
+- Phase 4 (`v0.4.0`): Integrated `cpp-httplib` `v0.18.3` via `FetchContent`; built cleanly (0 warnings); `ctest` 7/7 passing; live integration smoke tests passed on `/`, `/api/health` (17.97 MB RSS), `/api/stats`, `/api/flows`, `/api/alerts`, `/events` (SSE instant alert + telemetry), `/api/upload` (PCAP accepted, fake rejected 400), `/api/slices/:id` (`tshark`-verified download, traversal blocked 404), and `/api/mode` (401 without valid `X-Admin-Token`); pushed to GitHub.
+- Phase 5 (`v1.0.0`): Added multi-stage non-root `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `deploy/nginx/dpi-sentinel.conf`, `deploy/dpi-sentinel.service`, `deploy/DEPLOY.md`, `.github/workflows/ci.yml`, and `README.md`; verified YAML syntax (`pyyaml`), `ctest` (7/7), and `scripts/validate_with_wireshark.sh` (all 5 fixtures + 8 exported slices PASSED). Docker/Nginx CLI were not active in WSL2 so live container build is ready to run on VPS or with Docker Desktop WSL integration enabled.

@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build & validation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            pkg-config \
+            libpcap-dev \
+            libssl-dev \
+            tshark
+
+      - name: Configure CMake (Release)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build all targets
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Run C++ unit tests (ctest)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Cross-validate fixtures & exported slices with tshark
+        run: |
+          chmod +x scripts/validate_with_wireshark.sh
+          ./scripts/validate_with_wireshark.sh
