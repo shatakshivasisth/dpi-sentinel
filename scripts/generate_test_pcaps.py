@@ -80,6 +80,19 @@ def build_tls_client_hello(
     return b"\x16\x03\x01" + struct.pack("!H", len(hs)) + hs
 
 
+def build_tls_server_hello(cipher: int = 0x1301) -> bytes:
+    """Builds a minimal valid TLS 1.2 ServerHello record (avoids Wireshark malformed warnings)."""
+    sh_body = (
+        struct.pack("!H", 0x0303)   # Server version TLS 1.2
+        + bytes([0x24] * 32)        # 32-byte deterministic random
+        + b"\x00"                   # Session ID length = 0
+        + struct.pack("!H", cipher) # Chosen cipher suite
+        + b"\x00"                   # Compression method = null
+    )
+    hs = b"\x02" + len(sh_body).to_bytes(3, "big") + sh_body
+    return b"\x16\x03\x03" + struct.pack("!H", len(hs)) + hs
+
+
 def _stamp(pkt, ts: float):
     pkt.time = ts
     return pkt
@@ -126,11 +139,12 @@ def make_normal_web(t0: float) -> list:
         t += 0.008
         pkts.append(_stamp(Ether(src=CLIENT_MAC, dst=GATEWAY_MAC) / IP(src=CLIENT_IP, dst=dst_ip) / TCP(sport=sport, dport=443, flags="PA", seq=1001, ack=2001) / Raw(hello), t))
         t += 0.020
-        pkts.append(_stamp(Ether(src=GATEWAY_MAC, dst=CLIENT_MAC) / IP(src=dst_ip, dst=CLIENT_IP) / TCP(sport=443, dport=sport, flags="PA", seq=2001, ack=1001 + len(hello)) / Raw(b"\x16\x03\x03\x00\x05\x02\x00\x00\x01\x00"), t))
+        srv_hello = build_tls_server_hello(ciphers[0])
+        pkts.append(_stamp(Ether(src=GATEWAY_MAC, dst=CLIENT_MAC) / IP(src=dst_ip, dst=CLIENT_IP) / TCP(sport=443, dport=sport, flags="PA", seq=2001, ack=1001 + len(hello)) / Raw(srv_hello), t))
         t += 0.030
-        pkts.append(_stamp(Ether(src=CLIENT_MAC, dst=GATEWAY_MAC) / IP(src=CLIENT_IP, dst=dst_ip) / TCP(sport=sport, dport=443, flags="FA", seq=1001 + len(hello), ack=2011), t))
+        pkts.append(_stamp(Ether(src=CLIENT_MAC, dst=GATEWAY_MAC) / IP(src=CLIENT_IP, dst=dst_ip) / TCP(sport=sport, dport=443, flags="FA", seq=1001 + len(hello), ack=2001 + len(srv_hello)), t))
         t += 0.010
-        pkts.append(_stamp(Ether(src=GATEWAY_MAC, dst=CLIENT_MAC) / IP(src=dst_ip, dst=CLIENT_IP) / TCP(sport=443, dport=sport, flags="FA", seq=2011, ack=1002 + len(hello)), t))
+        pkts.append(_stamp(Ether(src=GATEWAY_MAC, dst=CLIENT_MAC) / IP(src=dst_ip, dst=CLIENT_IP) / TCP(sport=443, dport=sport, flags="FA", seq=2001 + len(srv_hello), ack=1002 + len(hello)), t))
         t += 0.15
 
     return pkts

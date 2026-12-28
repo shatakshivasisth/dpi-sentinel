@@ -5,6 +5,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENGINE="${ENGINE:-${REPO_ROOT}/build/dpi-sentinel-engine}"
 SAMPLES_DIR="${REPO_ROOT}/data/samples"
 TMP_SLICES="$(mktemp -d /tmp/dpi_slices_validate.XXXXXX)"
+chmod 755 "${TMP_SLICES}"
 trap 'rm -rf "${TMP_SLICES}"' EXIT
 
 if ! command -v tshark >/dev/null 2>&1; then
@@ -18,6 +19,7 @@ if [[ ! -x "${ENGINE}" ]]; then
 fi
 
 echo "=== Wireshark / tshark Cross-Validation ==="
+echo "TShark: $(tshark --version | head -n 1)"
 echo "Engine: ${ENGINE}"
 echo "Samples: ${SAMPLES_DIR}"
 echo
@@ -30,11 +32,11 @@ for pcap in "${SAMPLES_DIR}/normal_web.pcap" \
             "${SAMPLES_DIR}/c2_beacon.pcap" \
             "${SAMPLES_DIR}/combined_demo.pcap"; do
     name="$(basename "${pcap}")"
-    tshark_count="$(tshark -r "${pcap}" 2>/dev/null | wc -l | tr -d ' ')"
-    tshark_tcp_streams="$(tshark -r "${pcap}" -T fields -e tcp.stream 2>/dev/null | grep -E '^[0-9]+$' | sort -u | wc -l | tr -d ' ' || true)"
-    tshark_sni_count="$(tshark -r "${pcap}" -Y "tls.handshake.type == 1" -T fields -e tls.handshake.extensions_server_name 2>/dev/null | grep -c . || true)"
-    tshark_arp_count="$(tshark -r "${pcap}" -Y "arp" 2>/dev/null | wc -l | tr -d ' ')"
-    tshark_dns_q="$(tshark -r "${pcap}" -Y "dns.flags.response == 0" 2>/dev/null | wc -l | tr -d ' ')"
+    tshark_count="$(tshark -r "${pcap}" | wc -l | tr -d ' ')"
+    tshark_tcp_streams="$({ tshark -r "${pcap}" -T fields -e tcp.stream | grep -E '^[0-9]+$' | sort -u | wc -l | tr -d ' '; } || true)"
+    tshark_sni_count="$({ tshark -r "${pcap}" -Y "tls.handshake.type == 1" -T fields -e tls.handshake.extensions_server_name | grep -c . ; } || true)"
+    tshark_arp_count="$(tshark -r "${pcap}" -Y "arp" | wc -l | tr -d ' ')"
+    tshark_dns_q="$(tshark -r "${pcap}" -Y "dns.flags.response == 0" | wc -l | tr -d ' ')"
 
     engine_out="$("${ENGINE}" --pcap "${pcap}" --ja3-db "${REPO_ROOT}/data/ja3_signatures.json" --slice-dir "${TMP_SLICES}")"
     eng_parsed="$(echo "${engine_out}" | awk '/parsed_ok:/{print $2}')"
@@ -77,7 +79,7 @@ SLICE_COUNT=0
 for slice in "${TMP_SLICES}"/*.pcap; do
     [[ -e "${slice}" ]] || continue
     SLICE_COUNT=$((SLICE_COUNT + 1))
-    scount="$(tshark -r "${slice}" 2>/dev/null | wc -l | tr -d ' ')"
+    scount="$(tshark -r "${slice}" | wc -l | tr -d ' ')"
     echo "  $(basename "${slice}"): ${scount} packets"
     if [[ "${scount}" -lt 1 ]]; then
         echo "  [FAIL] Empty or unreadable slice: ${slice}" >&2
