@@ -1,7 +1,12 @@
 #include "capture/pcap_capture.hpp"
 #include "core/packet.hpp"
 #include "core/spsc_ring_buffer.hpp"
+#include "fingerprint/ja_fingerprint.hpp"
+#include "fingerprint/signature_db.hpp"
+#include "flow/flow_table.hpp"
+#include "parser/dns_parser.hpp"
 #include "parser/packet_parser.hpp"
+#include "parser/tls_parser.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -10,6 +15,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 
 namespace {
 
@@ -29,19 +35,23 @@ struct EngineCounters {
     uint64_t udp_count = 0;
     uint64_t icmp_count = 0;
     uint64_t vlan_count = 0;
+    uint64_t dns_queries = 0;
+    uint64_t dns_txt_queries = 0;
+    uint64_t tls_client_hellos = 0;
 };
 
 void print_usage(const char* argv0) {
     std::cerr << "Usage:\n"
-              << "  " << argv0 << " --pcap <file.pcap> [--filter <bpf>]\n"
-              << "  " << argv0 << " --demo <file.pcap> [--speed <mult>] [--filter <bpf>]\n"
-              << "  " << argv0 << " --iface <eth0> [--filter <bpf>]\n";
+              << "  " << argv0 << " --pcap <file.pcap> [--filter <bpf>] [--ja3-db <path>]\n"
+              << "  " << argv0 << " --demo <file.pcap> [--speed <mult>] [--filter <bpf>] [--ja3-db <path>]\n"
+              << "  " << argv0 << " --iface <eth0> [--filter <bpf>] [--ja3-db <path>]\n";
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
     dpi::CaptureConfig config;
+    std::string ja3_db_path = "data/ja3_signatures.json";
     bool mode_selected = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -63,6 +73,8 @@ int main(int argc, char* argv[]) {
             config.bpf_filter = argv[++i];
         } else if (arg == "--speed" && i + 1 < argc) {
             config.demo_speed_multiplier = std::stod(argv[++i]);
+        } else if (arg == "--ja3-db" && i + 1 < argc) {
+            ja3_db_path = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
             print_usage(argv[0]);
             return 0;
@@ -76,6 +88,12 @@ int main(int argc, char* argv[]) {
     if (!mode_selected) {
         print_usage(argv[0]);
         return 2;
+    }
+
+    dpi::SignatureDb sig_db;
+    std::string db_error;
+    if (!sig_db.load_json_file(ja3_db_path, db_error)) {
+        std::cerr << "Warning: " << db_error << " (all JA3 hashes will be labeled Unknown)\n";
     }
 
     std::signal(SIGINT, handle_signal);
@@ -92,12 +110,15 @@ int main(int argc, char* argv[]) {
     static dpi::SpscRingBuffer<dpi::RawPacket, kRingCapacity> ring;
     ring.reset();
 
+    dpi::FlowTable flow_table;
+    std::unordered_set<std::string> unique_ja3;
+    std::unordered_set<std::string> unique_ja4;
     std::atomic<bool> producer_done{false};
     EngineCounters counters{};
     const auto start_time = std::chrono::steady_clock::now();
 
     std::thread consumer([&]() {
-        auto process_slot = [&](const dpi::RawPacket& raw) noexcept {
+        auto process_slot = [&](const dpi::RawPacket& raw) {
             const dpi::ParsedPacket pkt = dpi::PacketParser::parse(raw);
             if (!pkt.ok()) {
                 ++counters.parse_errors;
@@ -109,16 +130,49 @@ int main(int argc, char* argv[]) {
             }
             if (pkt.l2_type == dpi::L2Type::Arp) {
                 ++counters.arp_count;
+                return;
             }
             if (pkt.l3_type == dpi::L3Type::IPv4) {
                 ++counters.ipv4_count;
             } else if (pkt.l3_type == dpi::L3Type::IPv6) {
                 ++counters.ipv6_count;
             }
+
+            dpi::FlowEntry* flow = flow_table.update(pkt);
+
             if (pkt.l4_type == dpi::L4Type::Tcp) {
                 ++counters.tcp_count;
+                if (pkt.payload_len > 0 && pkt.payload_ptr != nullptr &&
+                    flow != nullptr && !flow->has_tls_client_hello) {
+                    const dpi::TlsClientHello ch =
+                        dpi::TlsParser::parse_client_hello(pkt.payload_ptr, pkt.payload_len);
+                    if (ch.ok()) {
+                        const dpi::Ja3Result ja3 = dpi::JaFingerprinter::compute_ja3(ch);
+                        const dpi::Ja4Result ja4 = dpi::JaFingerprinter::compute_ja4(ch, false);
+                        flow->has_tls_client_hello = true;
+                        flow->sni = ch.sni;
+                        flow->ja3_raw = ja3.raw;
+                        flow->ja3_hash = ja3.hash;
+                        flow->ja4 = ja4.full;
+                        flow->client_label = sig_db.lookup(ja3.hash);
+                        unique_ja3.insert(ja3.hash);
+                        unique_ja4.insert(ja4.full);
+                        ++counters.tls_client_hellos;
+                    }
+                }
             } else if (pkt.l4_type == dpi::L4Type::Udp) {
                 ++counters.udp_count;
+                if ((pkt.udp.dst_port == 53 || pkt.udp.src_port == 53) &&
+                    pkt.payload_len > 0 && pkt.payload_ptr != nullptr) {
+                    const dpi::DnsMessage dns =
+                        dpi::DnsParser::parse(pkt.payload_ptr, pkt.payload_len);
+                    if (dns.ok() && !dns.is_response) {
+                        ++counters.dns_queries;
+                        if (dns.is_txt_query()) {
+                            ++counters.dns_txt_queries;
+                        }
+                    }
+                }
             } else if (pkt.l4_type == dpi::L4Type::Icmp || pkt.l4_type == dpi::L4Type::Icmpv6) {
                 ++counters.icmp_count;
             }
@@ -154,19 +208,27 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "dpi-sentinel summary:\n"
-              << "  elapsed_s:    " << elapsed_s << "\n"
-              << "  pushed:       " << ring_stats.pushed << "\n"
-              << "  popped:       " << ring_stats.popped << "\n"
-              << "  ring_drops:   " << ring_stats.dropped << "\n"
-              << "  pps:          " << ring_stats.pps << "\n"
-              << "  parsed_ok:    " << counters.parsed_ok << "\n"
-              << "  parse_errors: " << counters.parse_errors << "\n"
-              << "  vlan_frames:  " << counters.vlan_count << "\n"
-              << "  arp:          " << counters.arp_count << "\n"
-              << "  ipv4:         " << counters.ipv4_count << "\n"
-              << "  ipv6:         " << counters.ipv6_count << "\n"
-              << "  tcp:          " << counters.tcp_count << "\n"
-              << "  udp:          " << counters.udp_count << "\n"
-              << "  icmp:         " << counters.icmp_count << "\n";
+              << "  elapsed_s:         " << elapsed_s << "\n"
+              << "  pushed:            " << ring_stats.pushed << "\n"
+              << "  popped:            " << ring_stats.popped << "\n"
+              << "  ring_drops:        " << ring_stats.dropped << "\n"
+              << "  pps:               " << ring_stats.pps << "\n"
+              << "  parsed_ok:         " << counters.parsed_ok << "\n"
+              << "  parse_errors:      " << counters.parse_errors << "\n"
+              << "  vlan_frames:       " << counters.vlan_count << "\n"
+              << "  arp:               " << counters.arp_count << "\n"
+              << "  ipv4:              " << counters.ipv4_count << "\n"
+              << "  ipv6:              " << counters.ipv6_count << "\n"
+              << "  tcp:               " << counters.tcp_count << "\n"
+              << "  udp:               " << counters.udp_count << "\n"
+              << "  icmp:              " << counters.icmp_count << "\n"
+              << "  active_flows:      " << flow_table.active_flows() << "\n"
+              << "  total_flows_seen:  " << flow_table.total_flows_seen() << "\n"
+              << "  evicted_flows:     " << flow_table.evicted_flows() << "\n"
+              << "  dns_queries:       " << counters.dns_queries << "\n"
+              << "  dns_txt_queries:   " << counters.dns_txt_queries << "\n"
+              << "  tls_client_hellos: " << counters.tls_client_hellos << "\n"
+              << "  unique_ja3:        " << unique_ja3.size() << "\n"
+              << "  unique_ja4:        " << unique_ja4.size() << "\n";
     return 0;
 }

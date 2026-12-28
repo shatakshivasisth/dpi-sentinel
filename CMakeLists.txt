@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(dpi_sentinel
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Encrypted Traffic Anomaly & Deep Packet Inspection (DPI) Analyzer"
     LANGUAGES CXX
 )
@@ -28,6 +28,9 @@ elseif(MSVC)
     target_compile_options(dpi_warnings INTERFACE /W4)
 endif()
 
+find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
+
 # Core header-only + L2-L4 parser library (no external dependencies)
 add_library(dpi_core_parser STATIC
     engine/parser/packet_parser.cpp
@@ -37,7 +40,22 @@ target_include_directories(dpi_core_parser PUBLIC
 )
 target_link_libraries(dpi_core_parser PUBLIC dpi_warnings)
 
-find_package(Threads REQUIRED)
+# L7 parsers, TCP flow table, JA3/JA4 fingerprinting (OpenSSL EVP), signature DB
+add_library(dpi_l7_flow STATIC
+    engine/parser/dns_parser.cpp
+    engine/parser/tls_parser.cpp
+    engine/flow/flow_table.cpp
+    engine/fingerprint/ja_fingerprint.cpp
+    engine/fingerprint/signature_db.cpp
+)
+target_include_directories(dpi_l7_flow PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine
+)
+target_link_libraries(dpi_l7_flow PUBLIC
+    dpi_core_parser
+    OpenSSL::Crypto
+    dpi_warnings
+)
 
 if(DPI_BUILD_CAPTURE)
     find_path(PCAP_INCLUDE_DIR
@@ -74,6 +92,7 @@ if(DPI_BUILD_CAPTURE)
     )
     target_link_libraries(dpi-sentinel-engine PRIVATE
         dpi_capture
+        dpi_l7_flow
         dpi_core_parser
         Threads::Threads
         dpi_warnings
@@ -101,4 +120,31 @@ if(DPI_BUILD_TESTS)
         dpi_warnings
     )
     add_test(NAME test_packet_parser COMMAND test_packet_parser)
+
+    add_executable(test_dns_parser
+        tests/test_dns_parser.cpp
+    )
+    target_link_libraries(test_dns_parser PRIVATE
+        dpi_l7_flow
+        dpi_warnings
+    )
+    add_test(NAME test_dns_parser COMMAND test_dns_parser)
+
+    add_executable(test_flow_table
+        tests/test_flow_table.cpp
+    )
+    target_link_libraries(test_flow_table PRIVATE
+        dpi_l7_flow
+        dpi_warnings
+    )
+    add_test(NAME test_flow_table COMMAND test_flow_table)
+
+    add_executable(test_tls_ja3_ja4
+        tests/test_tls_ja3_ja4.cpp
+    )
+    target_link_libraries(test_tls_ja3_ja4 PRIVATE
+        dpi_l7_flow
+        dpi_warnings
+    )
+    add_test(NAME test_tls_ja3_ja4 COMMAND test_tls_ja3_ja4)
 endif()

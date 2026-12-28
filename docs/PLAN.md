@@ -33,14 +33,14 @@ Tracks sequential progress from Phase 1 through Phase 5.
 ---
 
 ## Phase 2 — L7 Parsers, TCP Flow Table & JA3/JA4 Fingerprinting (`v0.2.0`)
-- [ ] DNS L7 parser (header, QNAME with compression loop protection, QTYPE/TXT/NULL, RCODE)
-- [ ] TLS `ClientHello` record & handshake parser (version, cipher suites, extensions, SNI, supported groups, EC point formats, ALPN, signature algorithms)
-- [ ] 5-tuple TCP flow table with lightweight state machine (`SYN`, `SYN_ACK`, `ESTABLISHED`, `FIN`, `RST`), seq/retransmission & out-of-order tracking, bytes/packets, rolling timestamps, periodic idle/max-table eviction
-- [ ] JA3 calculation (exclude GREASE `0x?a?a`, MD5 via OpenSSL `EVP` API)
-- [ ] JA4 calculation (FoxIO spec: `t`/`q` + TLS version + `d`/`i` + cipher count + ext count + ALPN + 12-char SHA-256 sorted ciphers + 12-char SHA-256 sorted exts/sigalgs; exclude GREASE, SNI `0000`, ALPN `0010`)
-- [ ] `data/ja3_signatures.json` local lookup map with `Unknown` fallback
-- [ ] Unit tests for DNS, TLS `ClientHello`, TCP flow states/eviction, JA3 & JA4 known vectors
-- [ ] Commit `feat(tls): add TCP stream tracking and JA3/JA4 fingerprinting` & tag `v0.2.0`
+- [x] DNS L7 parser (header, QNAME with compression loop protection, QTYPE/TXT/NULL, RCODE)
+- [x] TLS `ClientHello` record & handshake parser (version, cipher suites, extensions, SNI, supported groups, EC point formats, ALPN, signature algorithms)
+- [x] 5-tuple TCP flow table with lightweight state machine (`SYN`, `SYN_ACK`, `ESTABLISHED`, `FIN`, `RST`), seq/retransmission & out-of-order tracking, bytes/packets, rolling timestamps, periodic idle/max-table eviction
+- [x] JA3 calculation (exclude GREASE `0x?a?a`, MD5 via OpenSSL `EVP` API)
+- [x] JA4 calculation (FoxIO spec: `t`/`q` + TLS version + `d`/`i` + cipher count + ext count + ALPN + 12-char SHA-256 sorted ciphers + 12-char SHA-256 sorted exts/sigalgs; exclude GREASE, SNI `0000`, ALPN `0010`)
+- [x] `data/ja3_signatures.json` local lookup map with `Unknown` fallback
+- [x] Unit tests for DNS, TLS `ClientHello`, TCP flow states/eviction, JA3 & JA4 known vectors (`ctest` 5/5 passing)
+- [x] Commit `feat(tls): add TCP stream tracking and JA3/JA4 fingerprinting` & tag `v0.2.0`
 
 ---
 
@@ -82,3 +82,4 @@ Tracks sequential progress from Phase 1 through Phase 5.
 - Bootstrap environment checked on Windows + WSL2 Kali Linux (`g++ 14.3.0`, `cmake 4.3.4`, `make`, `git`, `python3`).
 - Installed dev/validation tools in WSL2 Kali Linux: `libpcap 1.11.0`, `openssl 3.6.5`, `tshark 4.6.10`, `scapy 2.8.0`.
 - Phase 1 (`v0.1.0`): Built cleanly with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion` (0 warnings); `ctest` 2/2 passing; end-to-end `--pcap` smoke test verified.
+- Phase 2 (`v0.2.0`): Built cleanly with OpenSSL `3.6.5` `EVP` API (0 warnings); `ctest` 5/5 passing; fixed `FlowTable::update` `max_flows` off-by-one eviction bug caught by unit tests; end-to-end DNS/TLS/JA3/JA4 PCAP smoke test verified.
