@@ -18,17 +18,17 @@ Tracks sequential progress from Phase 1 through Phase 5.
 ---
 
 ## Phase 1 — Core Engine Scaffolding, Capture, Ring Buffer & L2–L4 Parser (`v0.1.0`)
-- [ ] CMake project scaffolding (`C++20`, `-Wall -Wextra -Wpedantic`, CTest)
-- [ ] `engine/core/packet.hpp` — fixed-size `RawPacket` slot with zero heap allocation on hot path
-- [ ] `engine/core/spsc_ring_buffer.hpp` — lock-free bounded SPSC ring buffer with drop counter & PPS stats
-- [ ] `engine/parser/net_types.hpp` — L2 (Ethernet, 802.1Q VLAN, ARP), L3 (IPv4, IPv6 basic), L4 (TCP, UDP, ICMP) structs
-- [ ] `engine/parser/packet_parser.{hpp,cpp}` — strict bounds-checked reader against `caplen`
-- [ ] `engine/capture/pcap_capture.{hpp,cpp}` — `libpcap` wrapper (offline PCAP/PCAPNG, paced looping demo replay, live capture)
-- [ ] `engine/main.cpp` — Phase 1 multithreaded capture-to-parser CLI runner
-- [ ] `tests/test_spsc_ring_buffer.cpp` — FIFO, wraparound, overflow drops, multithreaded concurrency
-- [ ] `tests/test_packet_parser.cpp` — Ethernet/VLAN/ARP/IPv4/IPv6/TCP/UDP/ICMP & malformed/truncated safety
-- [ ] Build & verify with `ctest` in WSL2 Kali Linux (`libpcap-dev`, `libssl-dev`)
-- [ ] Commit `feat(engine): add libpcap capture, SPSC ring buffer, and L2-L4 parser` & tag `v0.1.0`
+- [x] CMake project scaffolding (`C++20`, `-Wall -Wextra -Wpedantic`, CTest)
+- [x] `engine/core/packet.hpp` — fixed-size `RawPacket` slot with zero heap allocation on hot path
+- [x] `engine/core/spsc_ring_buffer.hpp` — lock-free bounded SPSC ring buffer with drop counter & PPS stats
+- [x] `engine/parser/net_types.hpp` — L2 (Ethernet, 802.1Q VLAN, ARP), L3 (IPv4, IPv6 basic), L4 (TCP, UDP, ICMP) structs
+- [x] `engine/parser/packet_parser.{hpp,cpp}` — strict bounds-checked reader against `caplen`
+- [x] `engine/capture/pcap_capture.{hpp,cpp}` — `libpcap` wrapper (offline PCAP/PCAPNG, paced looping demo replay, live capture)
+- [x] `engine/main.cpp` — Phase 1 multithreaded capture-to-parser CLI runner
+- [x] `tests/test_spsc_ring_buffer.cpp` — FIFO, wraparound, overflow drops, multithreaded concurrency
+- [x] `tests/test_packet_parser.cpp` — Ethernet/VLAN/ARP/IPv4/IPv6/TCP/UDP/ICMP & malformed/truncated safety
+- [x] Build & verify with `ctest` in WSL2 Kali Linux (`libpcap-dev`, `libssl-dev`) — 2/2 tests passing, 0 warnings
+- [x] Commit `feat(engine): add libpcap capture, SPSC ring buffer, and L2-L4 parser` & tag `v0.1.0`
 
 ---
 
@@ -80,4 +80,5 @@ Tracks sequential progress from Phase 1 through Phase 5.
 
 ## Verification Notes
 - Bootstrap environment checked on Windows + WSL2 Kali Linux (`g++ 14.3.0`, `cmake 4.3.4`, `make`, `git`, `python3`).
-- `libpcap-dev`, `libssl-dev`, `pkg-config`, and `tshark` are pending installation approval in WSL2 Kali Linux.
+- Installed dev/validation tools in WSL2 Kali Linux: `libpcap 1.11.0`, `openssl 3.6.5`, `tshark 4.6.10`, `scapy 2.8.0`.
+- Phase 1 (`v0.1.0`): Built cleanly with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion` (0 warnings); `ctest` 2/2 passing; end-to-end `--pcap` smoke test verified.

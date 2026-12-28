@@ -1,0 +1,172 @@
+#include "capture/pcap_capture.hpp"
+#include "core/packet.hpp"
+#include "core/spsc_ring_buffer.hpp"
+#include "parser/packet_parser.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <thread>
+
+namespace {
+
+std::atomic<bool> g_stop_requested{false};
+
+void handle_signal(int) noexcept {
+    g_stop_requested.store(true, std::memory_order_relaxed);
+}
+
+struct EngineCounters {
+    uint64_t parsed_ok = 0;
+    uint64_t parse_errors = 0;
+    uint64_t arp_count = 0;
+    uint64_t ipv4_count = 0;
+    uint64_t ipv6_count = 0;
+    uint64_t tcp_count = 0;
+    uint64_t udp_count = 0;
+    uint64_t icmp_count = 0;
+    uint64_t vlan_count = 0;
+};
+
+void print_usage(const char* argv0) {
+    std::cerr << "Usage:\n"
+              << "  " << argv0 << " --pcap <file.pcap> [--filter <bpf>]\n"
+              << "  " << argv0 << " --demo <file.pcap> [--speed <mult>] [--filter <bpf>]\n"
+              << "  " << argv0 << " --iface <eth0> [--filter <bpf>]\n";
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    dpi::CaptureConfig config;
+    bool mode_selected = false;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--pcap" && i + 1 < argc) {
+            config.mode = dpi::CaptureMode::Offline;
+            config.file_path = argv[++i];
+            mode_selected = true;
+        } else if (arg == "--demo" && i + 1 < argc) {
+            config.mode = dpi::CaptureMode::DemoReplay;
+            config.file_path = argv[++i];
+            config.demo_loop = true;
+            mode_selected = true;
+        } else if (arg == "--iface" && i + 1 < argc) {
+            config.mode = dpi::CaptureMode::Live;
+            config.interface_name = argv[++i];
+            mode_selected = true;
+        } else if (arg == "--filter" && i + 1 < argc) {
+            config.bpf_filter = argv[++i];
+        } else if (arg == "--speed" && i + 1 < argc) {
+            config.demo_speed_multiplier = std::stod(argv[++i]);
+        } else if (arg == "--help" || arg == "-h") {
+            print_usage(argv[0]);
+            return 0;
+        } else {
+            std::cerr << "Unknown or incomplete argument: " << arg << "\n";
+            print_usage(argv[0]);
+            return 2;
+        }
+    }
+
+    if (!mode_selected) {
+        print_usage(argv[0]);
+        return 2;
+    }
+
+    std::signal(SIGINT, handle_signal);
+    std::signal(SIGTERM, handle_signal);
+
+    dpi::PcapCapture capture;
+    std::string error;
+    if (!capture.open(config, error)) {
+        std::cerr << "Failed to open capture: " << error << "\n";
+        return 1;
+    }
+
+    constexpr std::size_t kRingCapacity = 4096;
+    static dpi::SpscRingBuffer<dpi::RawPacket, kRingCapacity> ring;
+    ring.reset();
+
+    std::atomic<bool> producer_done{false};
+    EngineCounters counters{};
+    const auto start_time = std::chrono::steady_clock::now();
+
+    std::thread consumer([&]() {
+        auto process_slot = [&](const dpi::RawPacket& raw) noexcept {
+            const dpi::ParsedPacket pkt = dpi::PacketParser::parse(raw);
+            if (!pkt.ok()) {
+                ++counters.parse_errors;
+                return;
+            }
+            ++counters.parsed_ok;
+            if (pkt.l2_type == dpi::L2Type::Ethernet && pkt.ethernet.vlan_count > 0) {
+                ++counters.vlan_count;
+            }
+            if (pkt.l2_type == dpi::L2Type::Arp) {
+                ++counters.arp_count;
+            }
+            if (pkt.l3_type == dpi::L3Type::IPv4) {
+                ++counters.ipv4_count;
+            } else if (pkt.l3_type == dpi::L3Type::IPv6) {
+                ++counters.ipv6_count;
+            }
+            if (pkt.l4_type == dpi::L4Type::Tcp) {
+                ++counters.tcp_count;
+            } else if (pkt.l4_type == dpi::L4Type::Udp) {
+                ++counters.udp_count;
+            } else if (pkt.l4_type == dpi::L4Type::Icmp || pkt.l4_type == dpi::L4Type::Icmpv6) {
+                ++counters.icmp_count;
+            }
+        };
+
+        while (!producer_done.load(std::memory_order_acquire) || !ring.empty()) {
+            if (!ring.try_consume_with(process_slot)) {
+                std::this_thread::yield();
+            }
+        }
+    });
+
+    std::string run_error;
+    capture.run(
+        g_stop_requested,
+        [&](const uint8_t* data, uint32_t caplen, uint32_t orig_len, uint64_t ts_us, int dlt) {
+            ring.try_emplace_with([&](dpi::RawPacket& slot) noexcept {
+                slot.copy_from(data, caplen, orig_len, ts_us, dlt);
+            });
+        },
+        run_error);
+
+    producer_done.store(true, std::memory_order_release);
+    consumer.join();
+
+    const auto end_time = std::chrono::steady_clock::now();
+    const double elapsed_s = std::chrono::duration<double>(end_time - start_time).count();
+    const dpi::RingStats ring_stats = ring.snapshot(elapsed_s);
+
+    if (!run_error.empty()) {
+        std::cerr << "Capture error: " << run_error << "\n";
+        return 1;
+    }
+
+    std::cout << "dpi-sentinel summary:\n"
+              << "  elapsed_s:    " << elapsed_s << "\n"
+              << "  pushed:       " << ring_stats.pushed << "\n"
+              << "  popped:       " << ring_stats.popped << "\n"
+              << "  ring_drops:   " << ring_stats.dropped << "\n"
+              << "  pps:          " << ring_stats.pps << "\n"
+              << "  parsed_ok:    " << counters.parsed_ok << "\n"
+              << "  parse_errors: " << counters.parse_errors << "\n"
+              << "  vlan_frames:  " << counters.vlan_count << "\n"
+              << "  arp:          " << counters.arp_count << "\n"
+              << "  ipv4:         " << counters.ipv4_count << "\n"
+              << "  ipv6:         " << counters.ipv6_count << "\n"
+              << "  tcp:          " << counters.tcp_count << "\n"
+              << "  udp:          " << counters.udp_count << "\n"
+              << "  icmp:         " << counters.icmp_count << "\n";
+    return 0;
+}
