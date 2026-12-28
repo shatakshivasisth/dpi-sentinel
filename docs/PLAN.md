@@ -1,0 +1,83 @@
+# dpi-sentinel Implementation Plan
+
+**Encrypted Traffic Anomaly & Deep Packet Inspection (DPI) Analyzer**
+
+Tracks sequential progress from Phase 1 through Phase 5.
+
+---
+
+## Repository Bootstrap
+- [x] Initialize Git repository on `main`
+- [x] Verify `user.name` / `user.email`
+- [x] Create `.gitignore` (ignoring `build/`, `.env`, `uploads/`, `slices/`, `.venv/`, `*.o`, `*.log`, `*.pcap`, `*.pcapng` while allowing `!data/samples/*.pcap` and `!data/samples/*.pcapng`)
+- [x] Create `.gitattributes` (enforce LF endings for Linux/WSL compatibility)
+- [x] Create `.env.example` with documented environment variables
+- [x] Create `docs/PLAN.md`
+- [x] Bootstrap commit: `chore: initialize dpi-sentinel repo structure and docs/PLAN.md`
+
+---
+
+## Phase 1 — Core Engine Scaffolding, Capture, Ring Buffer & L2–L4 Parser (`v0.1.0`)
+- [ ] CMake project scaffolding (`C++20`, `-Wall -Wextra -Wpedantic`, CTest)
+- [ ] `engine/core/packet.hpp` — fixed-size `RawPacket` slot with zero heap allocation on hot path
+- [ ] `engine/core/spsc_ring_buffer.hpp` — lock-free bounded SPSC ring buffer with drop counter & PPS stats
+- [ ] `engine/parser/net_types.hpp` — L2 (Ethernet, 802.1Q VLAN, ARP), L3 (IPv4, IPv6 basic), L4 (TCP, UDP, ICMP) structs
+- [ ] `engine/parser/packet_parser.{hpp,cpp}` — strict bounds-checked reader against `caplen`
+- [ ] `engine/capture/pcap_capture.{hpp,cpp}` — `libpcap` wrapper (offline PCAP/PCAPNG, paced looping demo replay, live capture)
+- [ ] `engine/main.cpp` — Phase 1 multithreaded capture-to-parser CLI runner
+- [ ] `tests/test_spsc_ring_buffer.cpp` — FIFO, wraparound, overflow drops, multithreaded concurrency
+- [ ] `tests/test_packet_parser.cpp` — Ethernet/VLAN/ARP/IPv4/IPv6/TCP/UDP/ICMP & malformed/truncated safety
+- [ ] Build & verify with `ctest` in WSL2 Kali Linux (`libpcap-dev`, `libssl-dev`)
+- [ ] Commit `feat(engine): add libpcap capture, SPSC ring buffer, and L2-L4 parser` & tag `v0.1.0`
+
+---
+
+## Phase 2 — L7 Parsers, TCP Flow Table & JA3/JA4 Fingerprinting (`v0.2.0`)
+- [ ] DNS L7 parser (header, QNAME with compression loop protection, QTYPE/TXT/NULL, RCODE)
+- [ ] TLS `ClientHello` record & handshake parser (version, cipher suites, extensions, SNI, supported groups, EC point formats, ALPN, signature algorithms)
+- [ ] 5-tuple TCP flow table with lightweight state machine (`SYN`, `SYN_ACK`, `ESTABLISHED`, `FIN`, `RST`), seq/retransmission & out-of-order tracking, bytes/packets, rolling timestamps, periodic idle/max-table eviction
+- [ ] JA3 calculation (exclude GREASE `0x?a?a`, MD5 via OpenSSL `EVP` API)
+- [ ] JA4 calculation (FoxIO spec: `t`/`q` + TLS version + `d`/`i` + cipher count + ext count + ALPN + 12-char SHA-256 sorted ciphers + 12-char SHA-256 sorted exts/sigalgs; exclude GREASE, SNI `0000`, ALPN `0010`)
+- [ ] `data/ja3_signatures.json` local lookup map with `Unknown` fallback
+- [ ] Unit tests for DNS, TLS `ClientHello`, TCP flow states/eviction, JA3 & JA4 known vectors
+- [ ] Commit `feat(tls): add TCP stream tracking and JA3/JA4 fingerprinting` & tag `v0.2.0`
+
+---
+
+## Phase 3 — Anomaly Detectors, Forensic PCAP Slicer & Test Fixtures (`v0.3.0`)
+- [ ] DNS Tunneling detector (Shannon entropy, label/QNAME length, TXT/NULL ratio, unique subdomains/window)
+- [ ] ARP Spoofing detector (IP→MAC conflict detection, gratuitous ARP storm detection)
+- [ ] Periodic C2 Beaconing detector (rolling IAT analysis, low CV `std_dev / mean`, jitter tolerance, min samples)
+- [ ] Forensic PCAP slicer (`pcap_dump_open`/`pcap_dump`, bounded rolling packet ring per flow, background TTL cleanup thread, max disk quota)
+- [ ] `scripts/generate_test_pcaps.py` (Scapy) generating deterministic fixtures in `data/samples/`: `normal_web.pcap`, `dns_tunnel.pcap`, `arp_spoof.pcap`, `c2_beacon.pcap`, `combined_demo.pcap`
+- [ ] `scripts/validate_with_wireshark.sh` validating counts/fields and exported slices with `tshark`
+- [ ] Unit tests for DNS entropy, ARP conflicts, C2 IAT CV, and slice export
+- [ ] Commit `feat(detector): add DNS tunnel, ARP spoof, C2 beacon rules and pcap slicer` & tag `v0.3.0`
+
+---
+
+## Phase 4 — Embedded HTTP/SSE Backend & Live SOC Dashboard (`v0.4.0`)
+- [ ] `cpp-httplib` integrated via CMake `FetchContent` pinned to a release tag
+- [ ] REST & SSE endpoints: `/api/health`, `/api/stats`, `/api/flows`, `/api/alerts`, `/events`, `POST /api/upload`, `GET /api/slices/:id`, `POST /api/mode` (`X-Admin-Token` gated for `live`)
+- [ ] Static serving from `web/`
+- [ ] Zero-build-step dark SOC UI (`web/index.html`, `web/styles.css`, `web/app.js`, locally vendored chart or Canvas/SVG)
+- [ ] Header bar, KPI strip, traffic/alert chart, filterable Alerts Panel with slice download, searchable Flow/TLS Table, drag-and-drop PCAP upload, Admin live-mode modal
+- [ ] Integration smoke tests against running server
+- [ ] Commit `feat(web): add cpp-httplib REST/SSE backend and live telemetry dashboard` & tag `v0.4.0`
+
+---
+
+## Phase 5 — Public HTTP Deployment, CI & Documentation (`v1.0.0`)
+- [ ] Multi-stage `Dockerfile` (non-root user `dpi`)
+- [ ] `docker-compose.yml` (`dpi-engine` + `nginx` on public HTTP port `80`, SSE `proxy_buffering off`, rate limiting, `25m` upload cap, security headers, `restart: unless-stopped`, resource caps)
+- [ ] `deploy/dpi-sentinel.service` systemd unit with `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN`, `NoNewPrivileges=true`, `MemoryMax=512M`
+- [ ] `deploy/DEPLOY.md` VPS port 80 deployment & UptimeRobot/Better Stack guide
+- [ ] `.github/workflows/ci.yml` CMake build + `ctest` + sample PCAP smoke check
+- [ ] Comprehensive `README.md` with Mermaid architecture diagram, validation steps, security notes, TODO screenshot slots, and resume bullets
+- [ ] Commit `chore(deploy): add Docker, Nginx HTTP port 80 config, systemd unit, and CI` & tag `v1.0.0`
+
+---
+
+## Verification Notes
+- Bootstrap environment checked on Windows + WSL2 Kali Linux (`g++ 14.3.0`, `cmake 4.3.4`, `make`, `git`, `python3`).
+- `libpcap-dev`, `libssl-dev`, `pkg-config`, and `tshark` are pending installation approval in WSL2 Kali Linux.
