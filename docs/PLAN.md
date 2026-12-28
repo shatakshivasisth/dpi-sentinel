@@ -57,13 +57,13 @@ Tracks sequential progress from Phase 1 through Phase 5.
 ---
 
 ## Phase 4 — Embedded HTTP/SSE Backend & Live SOC Dashboard (`v0.4.0`)
-- [ ] `cpp-httplib` integrated via CMake `FetchContent` pinned to a release tag
-- [ ] REST & SSE endpoints: `/api/health`, `/api/stats`, `/api/flows`, `/api/alerts`, `/events`, `POST /api/upload`, `GET /api/slices/:id`, `POST /api/mode` (`X-Admin-Token` gated for `live`)
-- [ ] Static serving from `web/`
-- [ ] Zero-build-step dark SOC UI (`web/index.html`, `web/styles.css`, `web/app.js`, locally vendored chart or Canvas/SVG)
-- [ ] Header bar, KPI strip, traffic/alert chart, filterable Alerts Panel with slice download, searchable Flow/TLS Table, drag-and-drop PCAP upload, Admin live-mode modal
-- [ ] Integration smoke tests against running server
-- [ ] Commit `feat(web): add cpp-httplib REST/SSE backend and live telemetry dashboard` & tag `v0.4.0`
+- [x] `cpp-httplib` integrated via CMake `FetchContent` pinned to release tag `v0.18.3`
+- [x] REST & SSE endpoints: `/api/health`, `/api/stats`, `/api/flows`, `/api/alerts`, `/events`, `POST /api/upload`, `GET /api/slices/:id`, `POST /api/mode` (`X-Admin-Token` gated for `live`)
+- [x] Static serving from `web/` with security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`)
+- [x] Zero-build-step dark SOC UI (`web/index.html`, `web/styles.css`, `web/app.js`, custom zero-CDN HTML5 Canvas time-series chart)
+- [x] Header bar, KPI strip, traffic/alert chart, filterable Alerts Panel with slice download, searchable Flow/TLS Table, drag-and-drop PCAP upload, Admin live-mode modal
+- [x] Integration smoke tests against live running server (all endpoints, SSE, upload magic-byte check, `tshark`-verified slice download, 401 auth gate, path traversal block)
+- [x] Commit `feat(web): add cpp-httplib REST/SSE backend and live telemetry dashboard` & tag `v0.4.0`
 
 ---
 
@@ -83,4 +83,5 @@ Tracks sequential progress from Phase 1 through Phase 5.
 - Installed dev/validation tools in WSL2 Kali Linux: `libpcap 1.11.0`, `openssl 3.6.5`, `tshark 4.6.10`, `scapy 2.8.0`.
 - Phase 1 (`v0.1.0`): Built cleanly with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion` (0 warnings); `ctest` 2/2 passing; end-to-end `--pcap` smoke test verified.
 - Phase 2 (`v0.2.0`): Built cleanly with OpenSSL `3.6.5` `EVP` API (0 warnings); `ctest` 5/5 passing; fixed `FlowTable::update` `max_flows` off-by-one eviction bug caught by unit tests; end-to-end DNS/TLS/JA3/JA4 PCAP smoke test verified; pushed to GitHub.
-- Phase 3 (`v0.3.0`): Built cleanly (0 warnings); `ctest` 7/7 passing; separated outbound-payload `beacon_timestamps_us` so TCP handshake RTTs never skew C2 IAT CV; `scripts/validate_with_wireshark.sh` PASSED 100% across all 5 deterministic fixtures and 8 exported forensic `.pcap` slices.
+- Phase 3 (`v0.3.0`): Built cleanly (0 warnings); `ctest` 7/7 passing; separated outbound-payload `beacon_timestamps_us` so TCP handshake RTTs never skew C2 IAT CV; `scripts/validate_with_wireshark.sh` PASSED 100% across all 5 deterministic fixtures and 8 exported forensic `.pcap` slices; pushed to GitHub.
+- Phase 4 (`v0.4.0`): Integrated `cpp-httplib` `v0.18.3` via `FetchContent`; built cleanly (0 warnings); `ctest` 7/7 passing; live integration smoke tests passed on `/`, `/api/health` (17.97 MB RSS), `/api/stats`, `/api/flows`, `/api/alerts`, `/events` (SSE instant alert + telemetry), `/api/upload` (PCAP accepted, fake rejected 400), `/api/slices/:id` (`tshark`-verified download, traversal blocked 404), and `/api/mode` (401 without valid `X-Admin-Token`).

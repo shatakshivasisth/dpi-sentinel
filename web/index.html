@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>dpi-sentinel — Live DPI &amp; Encrypted Traffic SOC</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">◈</div>
+      <div>
+        <h1>dpi-sentinel</h1>
+        <p class="subtitle">Encrypted Traffic Anomaly &amp; Deep Packet Inspection</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <span id="status-badge" class="pill pill-online">● ONLINE</span>
+      <span id="mode-badge" class="pill pill-mode">MODE: DEMO</span>
+      <span id="uptime-readout" class="mono muted">UP 00:00:00</span>
+      <button id="sse-toggle" class="btn btn-secondary" type="button">Pause SSE</button>
+      <button id="live-mode-btn" class="btn btn-primary" type="button">Live Capture…</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="Key telemetry indicators">
+      <article class="kpi-card">
+        <span class="kpi-label">Packets / sec</span>
+        <strong id="kpi-pps" class="kpi-value mono">0.0</strong>
+        <span id="kpi-total-pkts" class="kpi-sub mono">0 total packets</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Active Flows</span>
+        <strong id="kpi-flows" class="kpi-value mono">0</strong>
+        <span id="kpi-evicted" class="kpi-sub mono">0 evicted</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Unique JA3 / JA4</span>
+        <strong id="kpi-ja" class="kpi-value mono">0 / 0</strong>
+        <span id="kpi-tls" class="kpi-sub mono">0 TLS ClientHellos</span>
+      </article>
+      <article class="kpi-card kpi-alert">
+        <span class="kpi-label">Active Alerts</span>
+        <strong id="kpi-alerts" class="kpi-value mono">0</strong>
+        <span id="kpi-alert-breakdown" class="kpi-sub mono">DNS 0 · ARP 0 · C2 0</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Ring Buffer Drops</span>
+        <strong id="kpi-drops" class="kpi-value mono">0</strong>
+        <span id="kpi-health-mem" class="kpi-sub mono">0.0 MB RSS</span>
+      </article>
+    </section>
+
+    <!-- Chart + Upload + Protocol Distribution -->
+    <section class="top-row">
+      <article class="panel panel-chart">
+        <div class="panel-header">
+          <h2>Live Traffic &amp; Alert Rate</h2>
+          <div class="legend">
+            <span class="legend-item"><i class="dot dot-cyan"></i>Packets/s</span>
+            <span class="legend-item"><i class="dot dot-red"></i>Alerts</span>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="telemetry-chart" height="190"></canvas>
+        </div>
+      </article>
+
+      <article class="panel panel-upload">
+        <div class="panel-header">
+          <h2>PCAP / PCAPNG Analysis</h2>
+          <span class="muted small">Max 25 MB</span>
+        </div>
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload PCAP file">
+          <p class="drop-title">Drop <code>.pcap</code> or <code>.pcapng</code> here</p>
+          <p class="muted small">or click to browse (magic-byte validated)</p>
+          <input id="file-input" type="file" accept=".pcap,.pcapng" hidden />
+        </div>
+        <div id="upload-progress-wrap" class="progress-wrap hidden">
+          <div id="upload-progress-bar" class="progress-bar"></div>
+        </div>
+        <div id="upload-summary" class="upload-summary hidden"></div>
+      </article>
+    </section>
+
+    <!-- Alerts Panel -->
+    <section class="panel">
+      <div class="panel-header wrap">
+        <h2>Anomaly Alerts</h2>
+        <div class="filter-group" id="alert-filters">
+          <button class="chip active" data-type="all" type="button">All</button>
+          <button class="chip" data-type="dns" type="button">DNS Tunneling</button>
+          <button class="chip" data-type="arp" type="button">ARP Spoofing</button>
+          <button class="chip" data-type="c2" type="button">C2 Beaconing</button>
+        </div>
+      </div>
+      <div id="alerts-list" class="alerts-list">
+        <div class="empty-state">Waiting for telemetry events…</div>
+      </div>
+    </section>
+
+    <!-- Flows & TLS Fingerprints Table -->
+    <section class="panel">
+      <div class="panel-header wrap">
+        <h2>Active Flows &amp; TLS Fingerprints (JA3 / JA4)</h2>
+        <div class="table-controls">
+          <input id="flow-search" class="search-input mono" type="search"
+                 placeholder="Search IP, port, SNI, JA3, JA4, client, state…" />
+          <select id="flow-state-filter" class="select-input">
+            <option value="all">All States</option>
+            <option value="SYN">SYN</option>
+            <option value="SYN_ACK">SYN_ACK</option>
+            <option value="ESTABLISHED">ESTABLISHED</option>
+            <option value="FIN">FIN</option>
+            <option value="RST">RST</option>
+            <option value="CLOSED">CLOSED</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Flow (5-Tuple)</th>
+              <th>Proto / State</th>
+              <th>Pkts / Bytes</th>
+              <th>SNI</th>
+              <th>Client Label</th>
+              <th>JA3</th>
+              <th>JA4</th>
+              <th>Slice</th>
+            </tr>
+          </thead>
+          <tbody id="flows-tbody">
+            <tr><td colspan="8" class="empty-state">No flows recorded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Mini Breakdown Row -->
+    <section class="bottom-row">
+      <article class="panel">
+        <div class="panel-header"><h2>Top JA3 Fingerprints</h2></div>
+        <div id="top-ja3-list" class="mini-list"><div class="empty-state">No TLS sessions yet.</div></div>
+      </article>
+      <article class="panel">
+        <div class="panel-header"><h2>Protocol Distribution</h2></div>
+        <div id="proto-dist" class="proto-bars"></div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Admin Live Mode Modal -->
+  <div id="admin-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2 id="modal-title">Engine Mode Control</h2>
+        <button id="modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <p class="muted small">
+        Switching to <strong>Live Capture</strong> requires the server's <code>ADMIN_TOKEN</code>
+        sent via <code>X-Admin-Token</code>. The token is never persisted in the browser.
+      </p>
+      <form id="mode-form" class="modal-form">
+        <label>
+          <span>Mode</span>
+          <select id="mode-select" class="select-input">
+            <option value="demo">Demo Replay (combined_demo.pcap)</option>
+            <option value="upload">Upload Standby</option>
+            <option value="live">Live Interface Capture (token-gated)</option>
+          </select>
+        </label>
+        <label id="iface-field" class="hidden">
+          <span>Network Interface</span>
+          <input id="iface-input" class="search-input mono" type="text" value="eth0" placeholder="eth0" />
+        </label>
+        <label id="token-field" class="hidden">
+          <span>X-Admin-Token</span>
+          <input id="token-input" class="search-input mono" type="password" autocomplete="off"
+                 placeholder="Enter ADMIN_TOKEN" />
+        </label>
+        <div id="mode-feedback" class="feedback hidden"></div>
+        <div class="modal-actions">
+          <button id="modal-cancel" class="btn btn-secondary" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">Apply Mode</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <footer class="footer muted small">
+    dpi-sentinel · C++20 Lock-Free DPI Engine · Wireshark-compatible PCAP Forensics
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

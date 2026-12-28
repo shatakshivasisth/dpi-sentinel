@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(dpi_sentinel
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Encrypted Traffic Anomaly & Deep Packet Inspection (DPI) Analyzer"
     LANGUAGES CXX
 )
@@ -11,6 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DPI_BUILD_CAPTURE "Build libpcap capture wrapper and CLI engine" ON)
+option(DPI_BUILD_SERVER "Build embedded cpp-httplib REST/SSE web server" ON)
 option(DPI_BUILD_TESTS "Build C++ unit tests" ON)
 
 # Strict warning flags interface library
@@ -99,6 +100,19 @@ if(DPI_BUILD_CAPTURE)
         dpi_warnings
     )
 
+    add_executable(dpi-sentinel-engine
+        engine/main.cpp
+    )
+    target_link_libraries(dpi-sentinel-engine PRIVATE
+        dpi_capture
+        dpi_forensics
+        dpi_detector
+        dpi_l7_flow
+        dpi_core_parser
+        Threads::Threads
+        dpi_warnings
+    )
+
     add_library(dpi_forensics STATIC
         engine/forensics/pcap_slicer.cpp
     )
@@ -112,16 +126,49 @@ if(DPI_BUILD_CAPTURE)
         Threads::Threads
         dpi_warnings
     )
+endif()
 
-    add_executable(dpi-sentinel-engine
-        engine/main.cpp
+if(DPI_BUILD_SERVER AND DPI_BUILD_CAPTURE)
+    include(FetchContent)
+    FetchContent_Declare(
+        cpp_httplib
+        GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
+        GIT_TAG        v0.18.3
+        GIT_SHALLOW    TRUE
     )
-    target_link_libraries(dpi-sentinel-engine PRIVATE
+    set(HTTPLIB_TEST OFF CACHE BOOL "" FORCE)
+    set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(cpp_httplib)
+
+    add_library(dpi_server_core STATIC
+        server/engine_service.cpp
+    )
+    target_include_directories(dpi_server_core PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/server
+        ${CMAKE_CURRENT_SOURCE_DIR}/engine
+    )
+    target_link_libraries(dpi_server_core PUBLIC
         dpi_capture
         dpi_forensics
         dpi_detector
         dpi_l7_flow
         dpi_core_parser
+        Threads::Threads
+        dpi_warnings
+    )
+
+    add_executable(dpi-sentinel-server
+        server/main.cpp
+    )
+    target_include_directories(dpi-sentinel-server SYSTEM PRIVATE
+        ${cpp_httplib_SOURCE_DIR}
+    )
+    target_include_directories(dpi-sentinel-server PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/server
+        ${CMAKE_CURRENT_SOURCE_DIR}/engine
+    )
+    target_link_libraries(dpi-sentinel-server PRIVATE
+        dpi_server_core
         Threads::Threads
         dpi_warnings
     )
